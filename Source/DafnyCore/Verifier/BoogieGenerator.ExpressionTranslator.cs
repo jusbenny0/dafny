@@ -1381,9 +1381,12 @@ BplBoundVar(varNameGen.FreshId(string.Format("#{0}#", bv.Name)), Predef.BoxType,
           return new KeyValuePair<IVariable, Expression>(bv, new BoogieWrapper(unboxy, bv.Type));
         }).ToDictionary(x => x.Key, x => x.Value);
         var su = new Substituter(null, subst, new Dictionary<TypeParameter, Type>());
-        // Without the self-call allowance, so that the lambda denotes the same handle in a function's own
-        // specification as in the axioms translated from it.
-        var et = WithLambdaHeap(heap, null);
+        // The lambda's precondition takes no CanCall of the function being declared, whatever the arguments: proving
+        // it in the function's own specification must not assume the postconditions being proved, and the lambda must
+        // denote the same handle there as in the axioms translated from it, which lack the function's arguments.
+        var et = WithLambdaHeap(heap, BoogieGenerator.CurrentDeclaration is Function f
+          ? new CanCallOptions(false, f, f.OverriddenFunction != null, anyArguments: true)
+          : null);
         var lvars = new List<Boogie.Variable>();
         var ly = BplBoundVar(varNameGen.FreshId("#ly#"), Predef.LayerType, lvars);
         et = et.WithLayer(ly);
@@ -1756,6 +1759,9 @@ BplBoundVar(varNameGen.FreshId(string.Format("#{0}#", bv.Name)), Predef.BoxType,
 
       public Expression MakeAllowance(FunctionCallExpr e, CanCallOptions cco = null) {
         Expression allowance = Expression.CreateBoolLiteral(e.Origin, true);
+        if (cco is { AnyArguments: true }) {
+          return allowance;
+        }
         if (!e.Function.IsStatic) {
           var formalThis = new ThisExpr(cco == null ? e.Function : cco.EnclosingFunction);
           allowance = Expression.CreateAnd(allowance, Expression.CreateEq(e.Receiver, formalThis, e.Receiver.Type));
@@ -2073,18 +2079,20 @@ BplBoundVar(varNameGen.FreshId(string.Format("#{0}#", bv.Name)), Predef.BoxType,
 
       public readonly Function EnclosingFunction; // self-call allowance is applied to the enclosing function
       public readonly bool SelfCallAllowanceAlsoForOverride;
+      public readonly bool AnyArguments; // the allowance covers every call of the function, not just those with its own arguments
 
       public bool MakeAllowance(Function f) {
         return f == EnclosingFunction || (SelfCallAllowanceAlsoForOverride && f == EnclosingFunction.OverriddenFunction);
       }
 
-      public CanCallOptions(bool skipIsA, Function enclosingFunction, bool selfCallAllowanceAlsoForOverride = false) {
+      public CanCallOptions(bool skipIsA, Function enclosingFunction, bool selfCallAllowanceAlsoForOverride = false, bool anyArguments = false) {
         Contract.Assert(!selfCallAllowanceAlsoForOverride ||
                         (enclosingFunction.OverriddenFunction != null &&
                          enclosingFunction.Ins.Count == enclosingFunction.OverriddenFunction.Ins.Count));
         this.SkipIsA = skipIsA;
         this.EnclosingFunction = enclosingFunction;
         this.SelfCallAllowanceAlsoForOverride = selfCallAllowanceAlsoForOverride;
+        this.AnyArguments = anyArguments;
       }
     }
   }
